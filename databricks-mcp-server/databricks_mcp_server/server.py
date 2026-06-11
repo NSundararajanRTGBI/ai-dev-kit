@@ -7,7 +7,9 @@ Simply wraps functions from databricks-tools-core.
 
 import asyncio
 import functools
+import importlib
 import inspect
+import os
 import subprocess
 import sys
 from contextlib import asynccontextmanager
@@ -15,6 +17,7 @@ from contextlib import asynccontextmanager
 from fastmcp import FastMCP
 
 from .middleware import TimeoutHandlingMiddleware
+from .tool_selection import TOOL_GROUPS, resolve_tool_modules
 
 
 # ---------------------------------------------------------------------------
@@ -149,24 +152,18 @@ mcp.add_middleware(TimeoutHandlingMiddleware())
 #       Test if this patch is still needed with FastMCP 3.x.
 _patch_tool_decorator_for_async()
 
-# Import and register all tools (side-effect imports: each module registers @mcp.tool decorators)
-from .tools import (  # noqa: F401, E402
-    sql,
-    compute,
-    file,
-    pipelines,
-    jobs,
-    agent_bricks,
-    aibi_dashboards,
-    serving,
-    unity_catalog,
-    volume_files,
-    genie,
-    manifest,
-    vector_search,
-    lakebase,
-    user,
-    apps,
-    workspace,
-    pdf,
-)
+# Import and register tools (side-effect imports: each module registers @mcp.tool
+# decorators at import time). DATABRICKS_MCP_TOOLS optionally restricts which tool
+# groups load (see tool_selection.resolve_tool_modules). Empty/unset loads all groups
+# (backward-compatible); a non-empty value that matches no known group fails closed
+# (raises) rather than silently loading everything. Every tool module depends only on
+# ``..server`` and the top-level ``..manifest`` registry, so any subset is safe.
+_modules, _unknown = resolve_tool_modules(os.environ.get("DATABRICKS_MCP_TOOLS"), TOOL_GROUPS)
+if _unknown:
+    print(
+        f"[databricks-mcp] WARNING: ignoring unknown DATABRICKS_MCP_TOOLS "
+        f"groups {_unknown}; valid groups: {sorted(TOOL_GROUPS)}",
+        file=sys.stderr,
+    )
+for _module_name in _modules:
+    importlib.import_module(f".tools.{_module_name}", package=__package__)
